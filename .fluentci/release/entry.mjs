@@ -1,1 +1,1 @@
-export { toolchain, build, test, pack, createRelease, upload, checksums, ci } from "./output/Main/index.js";
+export { toolchain, build, test, pack, createRelease, upload, checksums, ci, nixBuild } from "./output/Main/index.js";

@@ -4,18 +4,23 @@
 -- | The release pipeline of rbd: toolchain, build, tests, tarball and GitHub
 -- | release assets, as one FluentCI module. Every function runs host commands
 -- | through FluentCI and composes the setup-rust and gh-artifacts modules.
-module Main (toolchain, build, test, pack, createRelease, upload, checksums, ci) where
+module Main (toolchain, build, test, pack, createRelease, upload, checksums, ci, nixBuild) where
 
 import Prelude
 
 import Data.Array as Array
+import Data.Either (either)
+import Data.Foldable (for_)
 import Data.Maybe (Maybe(..), fromMaybe, maybe)
 import Data.String (Pattern(..), contains, drop, lastIndexOf, split, stripPrefix, trim)
 import Effect (Effect)
 import Effect.Exception (throw)
 import FluentCI.Flow as Flow
 import FluentCI.Modules.GhArtifacts as Gh
+import FluentCI.Modules.SetupCachix as Cachix
+import FluentCI.Modules.SetupDeterminateNix as Nix
 import FluentCI.Modules.SetupRust as Rust
+import FluentCI.Plugin as P
 
 -- | Cargo features of a release build.
 features :: String
@@ -178,3 +183,30 @@ ci args = do
   file <- pack { target: Just args.target, version: Just (versionOf args.tag) }
   _ <- upload { tag: args.tag, target: Just args.target }
   pure (tool <> "; " <> file <> " uploaded to " <> args.tag)
+
+-- | An environment variable of the host, or a fallback when it is unset.
+envOr :: String -> String -> Effect String
+envOr key fallback = do
+  present <- P.hasEnv key >>= either (throw <<< P.errorMessage) pure
+  if present then P.getEnv key >>= either (throw <<< P.errorMessage) pure else pure fallback
+
+-- | Install Determinate Nix, build the flake's default package with the
+-- | committed lock file, and push the result to a Cachix cache when one is
+-- | named and CACHIX_AUTH_TOKEN is set.
+-- | @param cache Cachix cache to configure and push to; none when omitted.
+nixBuild :: { cache :: Maybe String } -> Effect String
+nixBuild args = do
+  _ <- Flow.run
+    ( Flow.pipeline "nix"
+        # Nix.setup (Nix.setupArgs { sudo = Just true, trustedUsers = Just "runner", extraConf = Just "experimental-features = nix-command flakes" })
+    )
+  for_ args.cache \cache -> Flow.run (Flow.pipeline "cachix" # Cachix.setup (Cachix.setupArgs { cache = Just cache }))
+  _ <- command "nix-build" [ "nix", "build", "--no-write-lock-file", "--print-build-logs", ".#default" ]
+  built <- command "nix-result" [ "ls", "result/bin" ]
+  token <- envOr "CACHIX_AUTH_TOKEN" ""
+  pushed <- case args.cache of
+    Just cache | trim token /= "" -> do
+      _ <- command "cachix-push" [ "cachix", "push", cache, "./result" ]
+      pure (", pushed to " <> cache)
+    _ -> pure ""
+  pure ("built " <> trim (split (Pattern "\n") built # Array.filter (_ /= "") # Array.intercalate " ") <> pushed)

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Tsiry Sandratraina
+#
+# Build the flake's default package with Determinate Nix. Locally:
+#   fluentci run --workflow nix
+id = "nix"
+name = "Nix build"
+description = "Build the rbd flake"
+enabled = true
+
+[on]
+manual = true
+
+[[steps]]
+name = "Nix build"
+module = "release"
+command = "nix-build"

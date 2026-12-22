@@ -12,6 +12,7 @@
             "either",
             "exceptions",
             "fluentci",
+            "foldable-traversable",
             "maybe",
             "prelude",
             "strings",

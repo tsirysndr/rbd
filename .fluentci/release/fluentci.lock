@@ -2,6 +2,8 @@
   "lockfileVersion": 1,
   "modules": {
     "dependency::gh-artifacts": "@fluentci.io/gh-artifacts@0.1.0",
+    "dependency::setup-cachix": "@fluentci.io/setup-cachix@0.2.2",
+    "dependency::setup-determinate-nix": "@fluentci.io/setup-determinate-nix@0.2.2",
     "dependency::setup-rust": "@fluentci.io/setup-rust@0.2.2"
   },
   "packages": {
@@ -24,6 +26,61 @@
         "file-upload",
         "ci-cd",
         "automation"
+      ],
+      "os": [
+        "linux",
+        "macos"
+      ],
+      "arch": [
+        "x86_64",
+        "aarch64"
+      ]
+    },
+    "@fluentci.io/setup-cachix@0.2.2": {
+      "registry": "https://api.fluentci.io",
+      "name": "setup-cachix",
+      "version": "0.2.2",
+      "author": "did:plc:cukdxxemtwuxspaiurk2xsfz",
+      "url": "https://modules.fluentci.io/fluentci.io/setup-cachix/v0.2.2/setup-cachix.wasm",
+      "sha256": "3c93182bd068767f79f4e12ae2769b29f1fcbbc30103c0f3052e8cd13adbe154",
+      "uri": "at://did:plc:cukdxxemtwuxspaiurk2xsfz/io.fluentci.plugin/setup-cachix-0.2.2",
+      "cid": "bafyreifyzpwovqt5zm6ojc4lpcq53bnnzq6qmvym5yrr2esggq7v7hij64",
+      "repository": "https://tangled.org/fluentci.io/modules",
+      "readme_url": "https://raw.githubusercontent.com/fluentci-io/modules/refs/heads/main/setup/cachix/README.md",
+      "topics": [
+        "cachix",
+        "nix",
+        "binary-cache",
+        "setup",
+        "ci"
+      ],
+      "os": [
+        "linux",
+        "macos"
+      ],
+      "arch": [
+        "x86_64",
+        "aarch64"
+      ]
+    },
+    "@fluentci.io/setup-determinate-nix@0.2.2": {
+      "registry": "https://api.fluentci.io",
+      "name": "setup-determinate-nix",
+      "version": "0.2.2",
+      "author": "did:plc:cukdxxemtwuxspaiurk2xsfz",
+      "url": "https://modules.fluentci.io/fluentci.io/setup-determinate-nix/v0.2.2/setup-determinate-nix.wasm",
+      "sha256": "3fc0c6957cbdbcd51e990af1e72713223539952868dbbbbe2c126c43d063aa3a",
+      "uri": "at://did:plc:cukdxxemtwuxspaiurk2xsfz/io.fluentci.plugin/setup-determinate-nix-0.2.2",
+      "cid": "bafyreiai7ifbumlo7gfhstnr6bgxtpcf32ezniiw7i3h56fjumzcqrsvsy",
+      "repository": "https://tangled.org/fluentci.io/modules",
+      "readme_url": "https://raw.githubusercontent.com/fluentci-io/modules/refs/heads/main/setup/determinate-nix/README.md",
+      "topics": [
+        "nix",
+        "determinate-nix",
+        "package-manager",
+        "setup",
+        "ci",
+        "toolchain"
       ],
       "os": [
         "linux",

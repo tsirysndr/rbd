@@ -8,3 +8,5 @@ runtime = "component"
 [dependencies]
 setup-rust = "setup-rust@0.2.2"
 gh-artifacts = "gh-artifacts@0.1.0"
+setup-determinate-nix = "setup-determinate-nix@0.2.2"
+setup-cachix = "setup-cachix@0.2.2"

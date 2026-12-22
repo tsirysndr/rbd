@@ -1,33 +1,75 @@
 # rbd: remote block device
-[![CI](https://github.com/tsirysndr/rbd/actions/workflows/ci.yml/badge.svg)](https://github.com/tsirysndr/rbd/actions/workflows/ci.yml)
 
 A fixed-size block device served over one tiny TCP protocol. The client sees a
 disk; `rbd` reads and writes its bytes in a raw image, an S3 or R2 bucket, or a
 PostgreSQL database. Only requested bytes cross the network.
 
+## Features
+
+- **Three backends**: a raw image file, a sparse volume of 64 KiB objects in S3
+  or Cloudflare R2 (write-through, or write-back through a local SQLite journal,
+  with an SSD read cache), and a sparse volume of 4 KiB rows in PostgreSQL
+  (write-back, one transaction per flush, one writer per volume).
+- **Disk semantics**: a write is acknowledged when the backend has it; a flush is
+  the durability barrier. Reads pipeline four deep; a write or flush waits for
+  the reads before it. Many readers, one writer.
+- **Transports**: plain TCP (`rbd://HOST:PORT`) and WebTransport over QUIC with
+  TLS and a bearer token (`rbd-wt`), whose bridge exposes a remote disk as a
+  local TCP socket.
+- **Tools**: `--import` loads an existing image into a new volume; `rbd-mount`
+  exposes an export as a file through FUSE; one `Backend` trait to add your own.
+
+## Install
+
+Prebuilt `rbd` and `rbd-wt` for Linux and macOS, x86_64 and arm64:
+
 ```sh
-# prebuilt rbd and rbd-wt for Linux and macOS, x86_64 and arm64
 curl -fsSL https://raw.githubusercontent.com/tsirysndr/rbd/main/install.sh | sh
-# or from source
-cargo build --release --features s3,postgres
-
-# a raw image, read-only (add --write for a writable one)
-target/release/rbd disk.img --listen 127.0.0.1:10809
-
-# a 20 GiB sparse volume in PostgreSQL, created on first use
-target/release/rbd 'postgres://user:pw@db/disks#dev' --write --create-size 20GiB
-
-# an S3 or R2 volume with a local write-back journal
-target/release/rbd s3://bucket/volumes/dev --write --create --s3-journal /var/lib/rbd/dev
-
-# load an existing image into a new volume, then serve it
-target/release/rbd 'postgres://user:pw@db/disks#alpine' --write --import alpine.img
 ```
 
-Attach `rbd://127.0.0.1:10809` to a guest, or mount it as a file with the FUSE
-helper (`--features mount`, binary `rbd-mount`). `--help` lists every option;
-`RBD_VOLUME` can carry the export instead of the command line, so a database
-password stays out of `ps`.
+With Nix (flakes):
+
+```sh
+nix profile install github:tsirysndr/rbd
+# or try it without installing
+nix run github:tsirysndr/rbd -- --help
+```
+
+From source (Rust 1.85 or later):
+
+```sh
+git clone https://github.com/tsirysndr/rbd
+cd rbd
+cargo install --path . --features s3,postgres,webtransport
+```
+
+`install.sh` takes `RBD_VERSION` and `RBD_INSTALL_DIR`. Cargo features: `s3`,
+`postgres`, `webtransport` (`rbd-wt`), `mount` (`rbd-mount`, needs FUSE).
+
+## Usage
+
+```sh
+# a raw image, read-only (add --write for a writable one)
+rbd disk.img --listen 127.0.0.1:10809
+
+# a 20 GiB sparse volume in PostgreSQL, created on first use
+rbd 'postgres://user:pw@db/disks#dev' --write --create-size 20GiB
+
+# an S3 or R2 volume with a local write-back journal
+rbd s3://bucket/volumes/dev --write --create --s3-journal /var/lib/rbd/dev
+
+# load an existing image into a new volume, then serve it
+rbd 'postgres://user:pw@db/disks#alpine' --write --import alpine.img
+
+# QUIC: serve on the storage host, bridge to a local socket on the client host
+rbd-wt serve 0.0.0.0:4433 disk.img cert.pem key.pem --write
+rbd-wt bridge 127.0.0.1:10810 https://storage.example.org:4433/disk
+```
+
+Attach `rbd://127.0.0.1:10809` to a guest, or mount it as a file with
+`rbd-mount rbd://127.0.0.1:10809`. `RBD_VOLUME` can carry the export instead of
+the command line, so a database password stays out of `ps`; `RBD_TOKEN` is the
+shared secret of `rbd-wt`. `rbd --help` lists every option.
 
 ## How it works
 
@@ -42,16 +84,10 @@ flowchart LR
     O --> S3[(S3 / R2)]
 ```
 
-- **Protocol**: `UKDISK01` greeting, then frames of `op(1) offset(8) length(4)` with
-  ops read 1, write 2, flush 3; replies are a status byte plus the data. Reads
-  pipeline four deep; a write or flush waits for earlier reads. One writer per
-  export, any number of readers.
-- **Semantics**: a write is acknowledged when the backend has it; a flush is the
-  durability barrier, like a disk's cache flush. PostgreSQL volumes commit each
-  epoch of writes in one transaction and make a flush durable; S3 volumes upload
-  64 KiB chunks, write-through or through a journal.
-- **Backends** implement one trait (`src/backend.rs`): size, writability and
-  async read, write, flush. Add yours and pass it to `serve`.
+The wire format is a `UKDISK01` greeting, then frames of `op(1) offset(8)
+length(4)` with ops read 1, write 2 and flush 3; a reply is a status byte plus
+the data. Backends implement one trait (`src/backend.rs`): size, writability
+and async read, write and flush.
 
 ## Develop
 
@@ -62,14 +98,11 @@ cargo run --release --features postgres --example pg-benchmark -- postgres://use
 cargo run --release --example benchmark                        # local file against TCP
 ```
 
-Features: `s3`, `postgres`, `webtransport` (`rbd-wt` server and bridge), `mount`
-(`rbd-mount`, needs FUSE). Rust 1.85 or later, edition 2024.
-
 Releases are built with [FluentCI](https://fluentci.io). The pipeline is a
 PureScript module, `.fluentci/release`: `fluentci run --workflow release` sets
-up the toolchain, builds, tests and packs the host target, and a tag `v*` runs
+up the toolchain, builds, tests and packs the host target; a tag `v*` runs
 `fluentci run release ci` per target and publishes the tarballs with
-`SHA256SUMS` (`.github/workflows/release.yml`). `install.sh` takes
-`RBD_VERSION` and `RBD_INSTALL_DIR`.
+`SHA256SUMS`; pushes to `main` build and test; `fluentci run --workflow nix`
+builds the flake, on demand in CI (`.github/workflows/nix.yml`).
 
 MIT, see [LICENSE](LICENSE).
