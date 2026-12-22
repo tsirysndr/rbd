@@ -1,4 +1,5 @@
 # rbd: remote block device
+[![CI](https://github.com/tsirysndr/rbd/actions/workflows/ci.yml/badge.svg)](https://github.com/tsirysndr/rbd/actions/workflows/ci.yml)
 
 A fixed-size block device served over one tiny TCP protocol. The client sees a
 disk; `rbd` reads and writes its bytes in a raw image, an S3 or R2 bucket, or a
