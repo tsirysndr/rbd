@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Tsiry Sandratraina
+[package]
+name = "rbd"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Remote block disks over a tiny TCP protocol: raw images, S3 or R2 volumes and PostgreSQL volumes"
+repository = "https://github.com/tsirysndr/rbd"
+publish = false
+
+[dependencies]
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio"], optional = true }
+object_store = { version = "0.12", default-features = false, features = ["aws", "tls-webpki-roots"], optional = true }
+bytes = { version = "1", optional = true }
+crc32fast = { version = "1", optional = true }
+getrandom = { version = "0.4", optional = true }
+libc = { version = "0.2", optional = true }
+tempfile = { version = "3", optional = true }
+wtransport = { version = "0.7", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = { version = "0.15", optional = true, default-features = false, features = ["abi-7-31"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+fuser = { version = "0.15", optional = true, features = ["abi-7-31"] }
+
+[dev-dependencies]
+getrandom = "0.4"
+tempfile = "3"
+
+[features]
+default = []
+s3 = ["dep:object_store", "dep:getrandom", "dep:bytes", "dep:sqlx", "sqlx/sqlite", "dep:crc32fast"]
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/tls-rustls-ring-webpki", "dep:bytes"]
+webtransport = ["dep:wtransport"]
+mount = ["dep:fuser", "dep:libc", "dep:tempfile"]
+
+[[bin]]
+name = "rbd"
+path = "src/main.rs"
+
+[[bin]]
+name = "rbd-wt"
+path = "src/bin/wt.rs"
+required-features = ["webtransport"]
+
+[[bin]]
+name = "rbd-mount"
+path = "src/bin/mount.rs"
+required-features = ["mount"]
+
+[[example]]
+name = "s3-benchmark"
+required-features = ["s3"]
+
+[[example]]
+name = "pg-benchmark"
+required-features = ["postgres"]
