@@ -1,0 +1,20 @@
+package:
+  name: rbd-release
+  dependencies:
+    - aff
+    - arrays
+    - console
+    - effect
+    - either
+    - exceptions
+    - strings
+    - fluentci
+    - maybe
+    - prelude
+    - tuples
+workspace:
+  packageSet:
+    registry: 81.11.0
+  extraPackages:
+    fluentci:
+      path: .sdk/purescript

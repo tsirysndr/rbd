@@ -1,0 +1,10 @@
+name = "release"
+version = "0.1.0"
+license = "MIT"
+description = "Build, test, pack and publish rbd releases"
+sdk = "purescript"
+runtime = "component"
+
+[dependencies]
+setup-rust = "setup-rust@0.2.2"
+gh-artifacts = "gh-artifacts@0.1.0"

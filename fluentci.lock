@@ -1,0 +1,72 @@
+{
+  "lockfileVersion": 1,
+  "modules": {
+    "dependency:.fluentci/release:gh-artifacts": "@fluentci.io/gh-artifacts@0.1.0",
+    "dependency:.fluentci/release:setup-rust": "@fluentci.io/setup-rust@0.2.2",
+    "gh": "@fluentci.io/gh-artifacts@0.1.0",
+    "rust": "@fluentci.io/setup-rust@0.2.2"
+  },
+  "packages": {
+    "@fluentci.io/gh-artifacts@0.1.0": {
+      "registry": "https://api.fluentci.io",
+      "name": "gh-artifacts",
+      "version": "0.1.0",
+      "author": "did:plc:cukdxxemtwuxspaiurk2xsfz",
+      "url": "https://modules.fluentci.io/fluentci.io/gh-artifacts/v0.1.0/gh-artifacts.wasm",
+      "sha256": "256c142d6c599824d5724284726eb4788d7d506aa043c4910200439fabe2af9a",
+      "uri": "at://did:plc:cukdxxemtwuxspaiurk2xsfz/io.fluentci.plugin/gh-artifacts-0.1.0",
+      "cid": "bafyreici3iq533m56isin7ykgeazuktm3hoc6ecdgl5fn3lyjmxot5wh34",
+      "repository": "https://tangled.org/fluentci.io/modules",
+      "readme_url": "https://raw.githubusercontent.com/fluentci-io/modules/refs/heads/main/artifacts/gh-artifacts/README.md",
+      "topics": [
+        "github",
+        "github-actions",
+        "artifacts",
+        "releases",
+        "file-upload",
+        "ci-cd",
+        "automation"
+      ],
+      "os": [
+        "linux",
+        "macos"
+      ],
+      "arch": [
+        "x86_64",
+        "aarch64"
+      ]
+    },
+    "@fluentci.io/setup-rust@0.2.2": {
+      "registry": "https://api.fluentci.io",
+      "name": "setup-rust",
+      "version": "0.2.2",
+      "author": "did:plc:cukdxxemtwuxspaiurk2xsfz",
+      "url": "https://modules.fluentci.io/fluentci.io/setup-rust/v0.2.2/setup-rust.wasm",
+      "sha256": "e416bd36fa1f07227c4da40eb37d644bcddbe2650f5204664e37f2265977c96e",
+      "uri": "at://did:plc:cukdxxemtwuxspaiurk2xsfz/io.fluentci.plugin/setup-rust-0.2.2",
+      "cid": "bafyreidtz4ozpi4n4cqxiwp5ciyr4k3l3scdx3wzpl6wakfo7g7nd6xl2a",
+      "repository": "https://tangled.org/fluentci.io/modules",
+      "readme_url": "https://raw.githubusercontent.com/fluentci-io/modules/refs/heads/main/setup/rust/README.md",
+      "topics": [
+        "rust",
+        "cargo",
+        "rustup",
+        "setup",
+        "ci",
+        "toolchain"
+      ],
+      "os": [
+        "linux",
+        "macos",
+        "freebsd",
+        "netbsd",
+        "openbsd"
+      ],
+      "arch": [
+        "x86_64",
+        "aarch64"
+      ]
+    }
+  },
+  "git": {}
+}

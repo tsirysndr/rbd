@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Tsiry Sandratraina
+#
+# Build, test and pack rbd and rbd-wt for the host target with the release
+# module (.fluentci/release, PureScript). Locally:
+#   fluentci run --workflow release
+# .github/workflows/release.yml runs the module's ci function per target and
+# publishes the tarballs on the GitHub release of the tag.
+id = "release"
+name = "Release"
+description = "Build, test and pack rbd and rbd-wt"
+enabled = true
+env = ["CARGO_TERM_COLOR=always"]
+
+[on]
+manual = true
+
+[on.push]
+tags = ["v*"]
+
+[[steps]]
+name = "Rust toolchain"
+module = "release"
+command = "toolchain"
+
+[[steps]]
+name = "Build"
+module = "release"
+command = "build"
+
+[[steps]]
+name = "Test"
+module = "release"
+command = "test"
+
+[[steps]]
+name = "Pack"
+module = "release"
+command = "pack"

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Tsiry Sandratraina
+#
+# Registry modules the release workflow uses (fluentci run <alias> <function>).
+
+[[modules]]
+name = "rust"
+package = "setup-rust@0.2.2"
+
+[[modules]]
+name = "gh"
+package = "gh-artifacts@0.1.0"
+
+[[modules]]
+name = "release"
+path = ".fluentci/release"
+sdk = "purescript"
+runtime = "component"

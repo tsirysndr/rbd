@@ -1,2 +1,7 @@
 /target/
 .DS_Store
+/dist/
+/.fluentci/runs/
+/.fluentci/workflows/.lock
+/.fluentci/dependencies/
+/.fluentci/release/fluentci_modules/

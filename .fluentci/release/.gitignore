@@ -1,0 +1,23 @@
+node_modules/
+dist/
+output/
+.spago/
+build/
+lib/
+*.res.mjs
+/fluentci_modules/
+/src/FluentCI/Modules/
+/src/fluentci_modules/
+/src/FluentciModules*.res
+/src/FluentciModules*.mjs
+/src/FluentciModules*.res.mjs
+/lib/fluentci_modules/
+/.fluentci/dependencies/
+/.fluentci/dependencies.add.guard
+/fluentci.lock.guard
+
+# Generated pipeline bindings (fluentci regenerates them; .fluentci/dependencies/pipeline-files.json lists them)
+/.sdk/inspection/composition-runtime.d.ts
+/.sdk/inspection/composition-runtime.mjs
+/.sdk/purescript/src/FluentCI/Flow.js
+/.sdk/purescript/src/FluentCI/Flow.purs

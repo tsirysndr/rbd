@@ -5,6 +5,9 @@ disk; `rbd` reads and writes its bytes in a raw image, an S3 or R2 bucket, or a
 PostgreSQL database. Only requested bytes cross the network.
 
 ```sh
+# prebuilt rbd and rbd-wt for Linux and macOS, x86_64 and arm64
+curl -fsSL https://raw.githubusercontent.com/tsirysndr/rbd/main/install.sh | sh
+# or from source
 cargo build --release --features s3,postgres
 
 # a raw image, read-only (add --write for a writable one)
@@ -60,5 +63,12 @@ cargo run --release --example benchmark                        # local file agai
 
 Features: `s3`, `postgres`, `webtransport` (`rbd-wt` server and bridge), `mount`
 (`rbd-mount`, needs FUSE). Rust 1.85 or later, edition 2024.
+
+Releases are built with [FluentCI](https://fluentci.io). The pipeline is a
+PureScript module, `.fluentci/release`: `fluentci run --workflow release` sets
+up the toolchain, builds, tests and packs the host target, and a tag `v*` runs
+`fluentci run release ci` per target and publishes the tarballs with
+`SHA256SUMS` (`.github/workflows/release.yml`). `install.sh` takes
+`RBD_VERSION` and `RBD_INSTALL_DIR`.
 
 MIT, see [LICENSE](LICENSE).

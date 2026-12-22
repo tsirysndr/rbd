@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Tsiry Sandratraina
+#
+# On a tag v*, build rbd and rbd-wt for Linux x86_64 and arm64 and macOS
+# x86_64 and arm64 and publish the tarballs with SHA256SUMS on the GitHub
+# release. Every step is a function of the FluentCI release module
+# (.fluentci/release, PureScript), which composes setup-rust and gh-artifacts;
+# .github/actions/toolchain installs what builds that module on each runner.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  release:
+    name: Create the release
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+      - run: fluentci --check-update=false run release create-release --tag "$GITHUB_REF_NAME"
+
+  build:
+    name: ${{ matrix.target }}
+    needs: release
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            test: "--test"
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            test: "--test"
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+            test: ""
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            test: "--test"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+      - name: Toolchain, build, test, pack and upload
+        run: fluentci --check-update=false run release ci --tag "$GITHUB_REF_NAME" --target ${{ matrix.target }} ${{ matrix.test }}
+
+  checksums:
+    name: Publish SHA256SUMS
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/toolchain
+      - run: fluentci --check-update=false run release checksums --tag "$GITHUB_REF_NAME"

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 Tsiry Sandratraina
+#
+# Toolchain, build and tests for the host target, with the release module.
+# Locally: fluentci run --workflow ci
+id = "ci"
+name = "CI"
+description = "Build and test rbd"
+enabled = true
+env = ["CARGO_TERM_COLOR=always"]
+
+[on]
+manual = true
+
+[on.push]
+branches = ["main"]
+
+[on.pull_request]
+branches = ["main"]
+
+[[steps]]
+name = "Rust toolchain"
+module = "release"
+command = "toolchain"
+
+[[steps]]
+name = "Build"
+module = "release"
+command = "build"
+
+[[steps]]
+name = "Test"
+module = "release"
+command = "test"
