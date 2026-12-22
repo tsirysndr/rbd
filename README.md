@@ -31,6 +31,12 @@ Prebuilt `rbd` and `rbd-wt` for Linux and macOS, x86_64 and arm64:
 curl -fsSL https://raw.githubusercontent.com/tsirysndr/rbd/main/install.sh | sh
 ```
 
+With Homebrew:
+
+```sh
+brew install tsirysndr/tap/rbd
+```
+
 With Nix (flakes). The `tsirysndr` Cachix cache holds the CI builds, so
 `cachix use` first saves compiling:
 
