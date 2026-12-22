@@ -147,7 +147,10 @@ freshly opened provider (same setup, December 22, 2026):
 | S3 on Garage (2 MiB) | 192 MiB/s | 661 MiB/s | 1,265 MiB/s |
 
 Against a remote database or bucket, the gap widens with the round trip:
-without readahead every 4 KiB block or 64 KiB chunk waits for one. Filling the
+without readahead every 4 KiB block or 64 KiB chunk waits for one. Over a
+WAN (PostgreSQL 60 ms away over Tailscale, holes so no payload, December 22,
+2026), a cold sequential 4 KiB read took 167 ms without readahead, 1.2 ms with
+it, and 0.04 ms from the SSD cache after a restart. Filling the
 SSD cache costs a local SQLite write per block or chunk on the first pass.
 
 Write-plus-flush rows are bound by the disk's own `fsync`. A PostgreSQL volume
