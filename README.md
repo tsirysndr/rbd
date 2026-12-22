@@ -117,7 +117,9 @@ the same machine over loopback, one run each. "Native" is the Rust client of
 `examples/benchmark.rs` against a 16 MiB raw image with a warm page cache;
 "NBD" is `qemu-img bench` against a 256 MiB raw image through `--nbd`;
 "PostgreSQL" is `examples/pg-benchmark.rs` against a local PostgreSQL 18 with
-default settings, backend calls without any transport.
+default settings, and "S3" is `examples/s3-benchmark.rs` against a single-node
+[Garage](https://garagehq.deuxfleurs.fr) 2.6 on loopback (4 KiB operations on a
+2 MiB volume of 64 KiB objects); both are backend calls without any transport.
 
 | Path | 4 KiB read, depth 1 | 4 KiB write, depth 1 | 4 KiB read, depth 8 | 1 MiB read | 4 KiB write + flush |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -126,16 +128,31 @@ default settings, backend calls without any transport.
 | NBD (qemu-img) | 26k IOPS | 30k IOPS | 140k IOPS | 6.1 GiB/s | 197/s |
 | PostgreSQL, write-back | 10k IOPS, 82 µs uncached; 1 µs cached | acknowledged from memory | 23k IOPS | 1.5 GiB/s | 64 writes then flush: 2.1 ms |
 | PostgreSQL, write-through | 10k IOPS | 5.3k IOPS, 127 µs (durable) | 35k IOPS | 2.2 GiB/s | included |
+| S3 (Garage), write-through | 3.5k IOPS, 258 µs uncached; 1 µs cached | 1.9k IOPS, 505 µs (a conditional PUT each) | | | included |
+| S3 (Garage), journal | 4.7k IOPS, 201 µs uncached | 136 IOPS, 6.2 ms (SQLite commit with F_FULLFSYNC) | | | 32 writes then flush: 13 ms |
 
 Write-plus-flush rows are bound by the disk's own `fsync`. A PostgreSQL volume
 over a real network adds its round trip to uncached reads and to flushes, and
 its throughput for fresh random data is the database's insert rate (about 40
-to 160 MiB/s on the machines tried); zero blocks cost nothing. To reproduce:
+to 160 MiB/s on the machines tried); zero blocks cost nothing. The S3 journal
+pays a durable SQLite commit per write so that a slow bucket can be uploaded
+to in the background; on a loopback Garage that commit is the whole cost, and
+against real S3 or R2 (hundreds of milliseconds per PUT) it is what makes
+writes fast. To reproduce:
 
 ```sh
 cargo run --release --example benchmark
 cargo run --release --features postgres --example pg-benchmark -- postgres://user:pw@localhost/db
 rbd disk.img --write --nbd 127.0.0.1:10811 & qemu-img bench -f raw -t none -c 20000 -s 4k -S 4k -d 8 nbd://127.0.0.1:10811
+
+# S3: a throwaway single-node Garage (brew install garage), then the example
+garage -c garage.toml server &      # replication_factor = 1, s3_region = "garage", api_bind_addr = "127.0.0.1:3900"
+garage -c garage.toml layout assign -z dc1 -c 10G "$(garage -c garage.toml node id -q | cut -d@ -f1)"
+garage -c garage.toml layout apply --version 1
+garage -c garage.toml bucket create rbd-bench && garage -c garage.toml key create rbd-bench-key
+garage -c garage.toml bucket allow --read --write --owner rbd-bench --key rbd-bench-key
+AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… AWS_REGION=garage AWS_ENDPOINT=http://127.0.0.1:3900 AWS_ALLOW_HTTP=true \
+  cargo run --release --features s3 --example s3-benchmark -- s3://rbd-bench/benchmarks
 ```
 
 ## Develop
