@@ -16,7 +16,7 @@ PostgreSQL database. Only requested bytes cross the network.
   (write-back, one transaction per flush, one writer per volume).
 - **Disk semantics**: a write is acknowledged when the backend has it; a flush is
   the durability barrier. Reads pipeline four deep; a write or flush waits for
-  the reads before it. Many readers, one writer.
+  the reads before it. Many readers, one writer. SIGTERM flushes before exit.
 - **Feels local**: sequential reads fetch ahead (up to 4 MiB on S3, 8 MiB on
   PostgreSQL), and an SSD cache (`--s3-cache`, `--pg-cache-dir`) keeps clean
   data across restarts, revalidated against the bucket or the volume's

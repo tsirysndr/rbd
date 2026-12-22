@@ -8,8 +8,33 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Semaphore,
+    task::JoinSet,
     time::timeout,
 };
+
+/// Resolves on SIGTERM or SIGINT.
+pub(crate) async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut term) => {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+}
+
+/// Stop serving, then make every acknowledged write durable. Aborting the
+/// sessions first means nothing is acknowledged after the flush begins.
+pub(crate) async fn drain(sessions: &mut JoinSet<()>, backend: &impl Backend) -> io::Result<()> {
+    sessions.abort_all();
+    while sessions.join_next().await.is_some() {}
+    backend.flush().await
+}
 
 async fn send_reply(
     writer: &mut (impl tokio::io::AsyncWrite + Unpin),
@@ -57,12 +82,25 @@ pub async fn serve_shared(
     writer: Arc<Semaphore>,
 ) -> io::Result<()> {
     let connections = Arc::new(Semaphore::new(64));
+    let mut sessions = JoinSet::new();
+    let stop = shutdown_signal();
+    tokio::pin!(stop);
     loop {
-        let slot = connections.clone().acquire_owned().await.unwrap();
-        let stream = accept_client(&listener).await;
+        while sessions.try_join_next().is_some() {}
+        let accepted = tokio::select! {
+            _ = &mut stop => None,
+            accepted = async {
+                let slot = connections.clone().acquire_owned().await.unwrap();
+                (slot, accept_client(&listener).await)
+            } => Some(accepted),
+        };
+        let Some((slot, stream)) = accepted else {
+            eprintln!("Stopping: flushing acknowledged writes");
+            return drain(&mut sessions, backend.as_ref()).await;
+        };
         let backend = backend.clone();
         let writer = writer.clone();
-        tokio::spawn(async move {
+        sessions.spawn(async move {
             let _slot = slot;
             if stream.set_nodelay(true).is_ok() {
                 let (read, write) = stream.into_split();
@@ -194,7 +232,9 @@ pub async fn serve_attachment(
     backend: impl Backend,
     token: &[u8],
 ) -> io::Result<()> {
-    let stream = timeout(Duration::from_secs(30), async {
+    let stop = shutdown_signal();
+    tokio::pin!(stop);
+    let waiting = timeout(Duration::from_secs(30), async {
         loop {
             let mut stream = accept_client(&listener).await;
             let mut supplied = [0; 64];
@@ -206,10 +246,21 @@ pub async fn serve_attachment(
                 return Ok::<_, io::Error>(stream);
             }
         }
-    })
-    .await??;
+    });
+    let stream = tokio::select! {
+        _ = &mut stop => return Ok(()),
+        stream = waiting => stream??,
+    };
     drop(listener);
     stream.set_nodelay(true)?;
     let (read, write) = stream.into_split();
-    session(read, write, Arc::new(backend), Arc::new(Semaphore::new(1))).await
+    let backend = Arc::new(backend);
+    // Whether the guest detached or the provider is stopping, its
+    // acknowledged writes become durable before the process exits.
+    let result = tokio::select! {
+        result = session(read, write, backend.clone(), Arc::new(Semaphore::new(1))) => result,
+        _ = &mut stop => Ok(()),
+    };
+    let flushed = backend.flush().await;
+    result.and(flushed)
 }

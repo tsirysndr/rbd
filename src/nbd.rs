@@ -73,12 +73,25 @@ pub async fn serve_nbd(
     writer: Arc<Semaphore>,
 ) -> io::Result<()> {
     let connections = Arc::new(Semaphore::new(64));
+    let mut sessions = tokio::task::JoinSet::new();
+    let stop = crate::server::shutdown_signal();
+    tokio::pin!(stop);
     loop {
-        let slot = connections.clone().acquire_owned().await.unwrap();
-        let stream = accept_client(&listener).await;
+        while sessions.try_join_next().is_some() {}
+        let accepted = tokio::select! {
+            _ = &mut stop => None,
+            accepted = async {
+                let slot = connections.clone().acquire_owned().await.unwrap();
+                (slot, accept_client(&listener).await)
+            } => Some(accepted),
+        };
+        let Some((slot, stream)) = accepted else {
+            eprintln!("Stopping: flushing acknowledged writes");
+            return crate::server::drain(&mut sessions, backend.as_ref()).await;
+        };
         let backend = backend.clone();
         let writer = writer.clone();
-        tokio::spawn(async move {
+        sessions.spawn(async move {
             let _slot = slot;
             if stream.set_nodelay(true).is_ok() {
                 let (read, write) = stream.into_split();

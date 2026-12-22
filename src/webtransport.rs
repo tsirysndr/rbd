@@ -31,11 +31,24 @@ pub async fn serve(
     let backend = Arc::new(backend);
     let slots = Arc::new(Semaphore::new(64));
     let writer = Arc::new(Semaphore::new(1));
+    let mut sessions = tokio::task::JoinSet::new();
+    let stop = crate::server::shutdown_signal();
+    tokio::pin!(stop);
     loop {
-        let slot = slots.clone().acquire_owned().await.unwrap();
-        let incoming = endpoint.accept().await;
+        while sessions.try_join_next().is_some() {}
+        let accepted = tokio::select! {
+            _ = &mut stop => None,
+            accepted = async {
+                let slot = slots.clone().acquire_owned().await.unwrap();
+                (slot, endpoint.accept().await)
+            } => Some(accepted),
+        };
+        let Some((slot, incoming)) = accepted else {
+            eprintln!("Stopping: flushing acknowledged writes");
+            return crate::server::drain(&mut sessions, backend.as_ref()).await;
+        };
         let (auth, backend, writer) = (auth.clone(), backend.clone(), writer.clone());
-        tokio::spawn(async move {
+        sessions.spawn(async move {
             let _slot = slot;
             let accepted = timeout(Duration::from_secs(10), async {
                 let request = incoming.await.ok()?;
