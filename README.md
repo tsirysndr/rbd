@@ -1,5 +1,9 @@
 # rbd: remote block device
 
+[![CI](https://github.com/tsirysndr/rbd/actions/workflows/ci.yml/badge.svg)](https://github.com/tsirysndr/rbd/actions/workflows/ci.yml)
+[![Nix build](https://github.com/tsirysndr/rbd/actions/workflows/nix.yml/badge.svg)](https://github.com/tsirysndr/rbd/actions/workflows/nix.yml)
+[![Release](https://github.com/tsirysndr/rbd/actions/workflows/release.yml/badge.svg)](https://github.com/tsirysndr/rbd/actions/workflows/release.yml)
+
 A fixed-size block device served over one tiny TCP protocol. The client sees a
 disk; `rbd` reads and writes its bytes in a raw image, an S3 or R2 bucket, or a
 PostgreSQL database. Only requested bytes cross the network.
@@ -27,9 +31,12 @@ Prebuilt `rbd` and `rbd-wt` for Linux and macOS, x86_64 and arm64:
 curl -fsSL https://raw.githubusercontent.com/tsirysndr/rbd/main/install.sh | sh
 ```
 
-With Nix (flakes):
+With Nix (flakes). The `tsirysndr` Cachix cache holds the CI builds, so
+`cachix use` first saves compiling:
 
 ```sh
+nix profile install nixpkgs#cachix   # once, if you do not have cachix
+cachix use tsirysndr
 nix profile install github:tsirysndr/rbd
 # or try it without installing
 nix run github:tsirysndr/rbd -- --help
@@ -103,6 +110,7 @@ PureScript module, `.fluentci/release`: `fluentci run --workflow release` sets
 up the toolchain, builds, tests and packs the host target; a tag `v*` runs
 `fluentci run release ci` per target and publishes the tarballs with
 `SHA256SUMS`; pushes to `main` build and test; `fluentci run --workflow nix`
-builds the flake, on demand in CI (`.github/workflows/nix.yml`).
+builds the flake and pushes it to the `tsirysndr` Cachix cache, on demand in CI
+(`.github/workflows/nix.yml`).
 
 MIT, see [LICENSE](LICENSE).

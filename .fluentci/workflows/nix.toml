@@ -14,4 +14,4 @@ manual = true
 [[steps]]
 name = "Nix build"
 module = "release"
-command = "nix-build"
+command = "nix-build --cache tsirysndr"
