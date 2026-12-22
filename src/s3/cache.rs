@@ -7,7 +7,7 @@ use futures_util::TryStreamExt;
 use object_store::{ObjectStore, UpdateVersion, path::Path as ObjectPath};
 use sqlx::{
     SqlitePool,
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 use std::{
     collections::HashMap,
@@ -50,13 +50,17 @@ impl DiskCache {
             .truncate(false)
             .mode(0o600)
             .open(dir.join("cache.lock"))?;
-        lock.try_lock()?;
+        crate::lock_file(&lock).await?;
+        // Disposable and checksummed: WAL with NORMAL syncing keeps a saved
+        // chunk off the critical path, and readers do not queue behind it.
         let db = SqlitePoolOptions::new()
-            .max_connections(1)
+            .max_connections(4)
             .connect_with(
                 SqliteConnectOptions::new()
                     .filename(dir.join("chunks.sqlite"))
-                    .create_if_missing(true),
+                    .create_if_missing(true)
+                    .journal_mode(SqliteJournalMode::Wal)
+                    .synchronous(SqliteSynchronous::Normal),
             )
             .await
             .map_err(io::Error::other)?;
@@ -220,7 +224,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let cache = disk.persistent.as_ref().unwrap();
+        let cache = disk.fetcher.persistent.as_ref().unwrap();
         assert!(cache.get(0).await.unwrap().is_none()); // slot reused by chunk 3
         assert!(cache.get(1).await.unwrap().is_some());
         drop(disk);
@@ -237,7 +241,7 @@ mod tests {
             .with_read_cache(dir.path(), (3 * CHUNK) as u64)
             .await
             .unwrap();
-        let cache = disk.persistent.as_ref().unwrap();
+        let cache = disk.fetcher.persistent.as_ref().unwrap();
         assert!(cache.get(1).await.unwrap().is_none());
         assert!(cache.get(2).await.unwrap().is_none());
         assert!(cache.get(3).await.unwrap().is_some());

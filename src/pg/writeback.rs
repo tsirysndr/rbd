@@ -8,7 +8,7 @@
 //! asked for it. The WAL is flushed in order, so a durable commit also makes
 //! every earlier asynchronous commit durable: that is the flush barrier.
 
-use super::{BLOCK, Block, NAMESPACE, cache::BlockCache};
+use super::{BLOCK, Block, NAMESPACE, cache::BlockCache, disk::DiskCache};
 use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
 use std::{
     collections::HashMap,
@@ -110,6 +110,7 @@ impl Writer {
         table: String,
         channel: String,
         cache: Arc<BlockCache>,
+        disk: Option<Arc<DiskCache>>,
         limit: u64,
     ) -> io::Result<Self> {
         let target = Target {
@@ -126,7 +127,7 @@ impl Writer {
             progress: watch::Sender::new(Progress::default()),
             limit: (limit as usize / BLOCK).max(2) * BLOCK,
         });
-        let task = tokio::spawn(run(conn, target, shared.clone(), cache)).abort_handle();
+        let task = tokio::spawn(run(conn, target, shared.clone(), cache, disk)).abort_handle();
         Ok(Self { shared, task })
     }
 
@@ -202,7 +203,13 @@ impl Writer {
     }
 }
 
-async fn run(mut conn: PgConnection, target: Target, shared: Arc<Shared>, cache: Arc<BlockCache>) {
+async fn run(
+    mut conn: PgConnection,
+    target: Target,
+    shared: Arc<Shared>,
+    cache: Arc<BlockCache>,
+    disk: Option<Arc<DiskCache>>,
+) {
     loop {
         let sync = loop {
             let deadline = {
@@ -253,9 +260,9 @@ async fn run(mut conn: PgConnection, target: Target, shared: Arc<Shared>, cache:
             continue;
         }
         let mut delay = Duration::from_millis(100);
-        loop {
+        let generation = loop {
             match commit(&mut conn, &target, &blocks, sync).await {
-                Ok(()) => break,
+                Ok(generation) => break generation,
                 Err(error) => {
                     eprintln!("postgres commit of {} blocks failed: {error}", blocks.len());
                     shared
@@ -276,11 +283,19 @@ async fn run(mut conn: PgConnection, target: Target, shared: Arc<Shared>, cache:
                     }
                 }
             }
-        }
+        };
         {
             let mut committing = shared.committing.lock().unwrap();
             cache.commit(committing.iter());
+            if let Some(disk) = &disk {
+                for (index, block) in committing.iter() {
+                    disk.put(*index, block.clone());
+                }
+            }
             committing.clear();
+        }
+        if let Some(disk) = &disk {
+            disk.moved(generation, false).await;
         }
         shared.progress.send_modify(|p| {
             p.committed = watermark;
@@ -297,7 +312,7 @@ async fn commit(
     target: &Target,
     blocks: &[(u64, Block)],
     sync: bool,
-) -> sqlx::Result<()> {
+) -> sqlx::Result<i64> {
     let mut tx = conn.begin().await?;
     if !sync {
         sqlx::query("SET LOCAL synchronous_commit TO off")
@@ -332,13 +347,16 @@ async fn commit(
         sqlx::query(&delete).bind(chunk).execute(&mut *tx).await?;
     }
     // Always write something, so a flush commit has a WAL record to make durable.
-    sqlx::query("UPDATE ukdisk_volumes SET generation = generation + 1 WHERE id = $1")
-        .bind(target.volume)
-        .execute(&mut *tx)
-        .await?;
+    let generation: i64 = sqlx::query_scalar(
+        "UPDATE ukdisk_volumes SET generation = generation + 1 WHERE id = $1 RETURNING generation",
+    )
+    .bind(target.volume)
+    .fetch_one(&mut *tx)
+    .await?;
     sqlx::query("SELECT pg_notify($1, '')")
         .bind(&target.channel)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await
+    tx.commit().await?;
+    Ok(generation)
 }

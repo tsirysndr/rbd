@@ -86,6 +86,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let disk =
             JournalBackend::open(S3Backend::open(&uri, true, None).await?, dir.path()).await?;
         measure(&disk, 3, 2).await?;
+        // A guest reading a file: 4 KiB at a time, sequentially, cold caches.
+        let cache_dir = dir.path().join("s3-cache");
+        for (label, readahead, cache) in [
+            ("readahead off", false, false),
+            ("readahead on", true, false),
+            ("readahead on, filling the SSD cache", true, true),
+            ("from the SSD cache", true, true),
+        ] {
+            let disk = S3Backend::open(&uri, true, None).await?;
+            let disk = if readahead {
+                disk
+            } else {
+                disk.without_readahead()
+            };
+            let disk = if cache {
+                disk.with_read_cache_options(&cache_dir, 64 << 20, false)
+                    .await?
+            } else {
+                disk
+            };
+            let begin = Instant::now();
+            for i in 0..SIZE / 4096 {
+                disk.read((i * 4096) as u64, vec![0; 4096]).await?;
+            }
+            let elapsed = begin.elapsed();
+            println!(
+                "cold sequential 4 KiB reads over {} MiB, {label}: {:.1} MiB/s, {:.0} IOPS",
+                SIZE >> 20,
+                (SIZE >> 20) as f64 / elapsed.as_secs_f64(),
+                (SIZE / 4096) as f64 / elapsed.as_secs_f64()
+            );
+            drop(disk);
+        }
         let reader = S3Backend::open(&uri, false, None).await?;
         for i in 0..N {
             let data = reader.read((i * CHUNK) as u64, vec![0; CHUNK]).await?;

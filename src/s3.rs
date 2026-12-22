@@ -4,7 +4,7 @@
 mod cache;
 mod journal;
 mod prefetch;
-use crate::Backend;
+use crate::{Backend, readahead::Readahead};
 use bytes::Bytes;
 use futures_util::{StreamExt, stream::FuturesUnordered};
 pub use journal::JournalBackend;
@@ -13,8 +13,11 @@ use object_store::{
     aws::{AmazonS3Builder, S3ConditionalPut},
     path::Path,
 };
-use std::{io, sync::Arc};
-use tokio::sync::{Mutex, Semaphore};
+use std::{io, ops::Range, sync::Arc};
+use tokio::{
+    sync::{Mutex, Semaphore},
+    task::AbortHandle,
+};
 
 // Part of the on-disk format. Changing the chunk size requires a new version.
 const MAGIC: &[u8; 8] = b"UKS3VOL1";
@@ -25,6 +28,11 @@ const CHUNK: usize = 64 * 1024;
 const CACHE_SLOTS: usize = 1024;
 const FETCH_WINDOW: usize = 16;
 const BOOT_CHUNKS: usize = 32;
+/// Readahead starts at 4 chunks (256 KiB) and grows to 64 (4 MiB) while reads stay sequential.
+const READAHEAD_INITIAL: u64 = 4;
+const READAHEAD_MAX: u64 = 64;
+/// Concurrent speculative downloads, apart from the demand window.
+const READAHEAD_WINDOW: usize = 8;
 
 enum Chunk {
     Hole,
@@ -33,15 +41,33 @@ enum Chunk {
 type Slot = Option<(u64, Chunk)>;
 
 /// A sparse, write-through volume under one bucket prefix.
-pub struct S3Backend {
+/// What a chunk fetch needs, shared with readahead tasks.
+struct Fetcher {
     store: Arc<dyn ObjectStore>,
     chunks: Path,
-    size: u64,
-    writable: bool,
     cache: Vec<Mutex<Slot>>,
     downloads: Semaphore,
-    boot_reads: Option<prefetch::StartupReads>,
+    speculative: Semaphore,
     persistent: Option<cache::DiskCache>,
+    /// Readahead tasks, aborted when the backend goes away so that they do
+    /// not keep its cache directory locked.
+    tasks: std::sync::Mutex<Vec<AbortHandle>>,
+}
+
+impl Drop for S3Backend {
+    fn drop(&mut self) {
+        for task in self.fetcher.tasks.lock().unwrap().drain(..) {
+            task.abort();
+        }
+    }
+}
+
+pub struct S3Backend {
+    fetcher: Arc<Fetcher>,
+    size: u64,
+    writable: bool,
+    boot_reads: Option<prefetch::StartupReads>,
+    readahead: Option<Readahead>,
 }
 
 impl S3Backend {
@@ -123,15 +149,26 @@ impl S3Backend {
         }
         let id = u128::from_be_bytes(meta[16..].try_into().unwrap());
         Ok(Self {
-            store,
-            chunks: prefix.child(format!("{id:032x}")),
+            fetcher: Arc::new(Fetcher {
+                store,
+                chunks: prefix.child(format!("{id:032x}")),
+                cache: (0..CACHE_SLOTS).map(|_| Mutex::new(None)).collect(),
+                downloads: Semaphore::new(FETCH_WINDOW),
+                speculative: Semaphore::new(READAHEAD_WINDOW),
+                persistent: None,
+                tasks: Default::default(),
+            }),
             size,
             writable,
-            cache: (0..CACHE_SLOTS).map(|_| Mutex::new(None)).collect(),
-            downloads: Semaphore::new(FETCH_WINDOW),
             boot_reads: Default::default(),
-            persistent: None,
+            readahead: Some(Readahead::new(READAHEAD_INITIAL, READAHEAD_MAX)),
         })
+    }
+
+    /// Serve only what is asked for; no speculative downloads on sequential reads.
+    pub fn without_readahead(mut self) -> Self {
+        self.readahead = None;
+        self
     }
 
     pub async fn with_read_cache(self, dir: &std::path::Path, bytes: u64) -> io::Result<Self> {
@@ -149,14 +186,16 @@ impl S3Backend {
                 "persistent cache requires the sole writable provider",
             ));
         }
+        let fetcher =
+            Arc::get_mut(&mut self.fetcher).expect("no readahead before the cache is attached");
         let (cache, empty) =
-            cache::DiskCache::open(dir, bytes, self.store.as_ref(), &self.chunks).await?;
-        self.persistent = Some(cache);
+            cache::DiskCache::open(dir, bytes, fetcher.store.as_ref(), &fetcher.chunks).await?;
+        fetcher.persistent = Some(cache);
         if prefetch && empty {
             self.boot_reads = Some(
                 prefetch::StartupReads::start(
-                    self.store.clone(),
-                    &self.chunks,
+                    self.fetcher.store.clone(),
+                    &self.fetcher.chunks,
                     self.size.div_ceil(CHUNK as u64),
                     BOOT_CHUNKS.min((bytes / CHUNK as u64) as usize),
                 )
@@ -174,24 +213,16 @@ impl S3Backend {
     }
 
     fn key(&self, index: u64) -> Path {
-        self.chunks.child(format!("{index:016x}"))
+        self.fetcher.key(index)
     }
 
     async fn remember(&self, index: u64, chunk: &Chunk) {
-        if let Some(cache) = self.persistent.as_ref().filter(|c| c.enabled())
-            && let Err(error) = cache.remember(&self.chunks, index, chunk).await
-        {
-            cache.bypass(error);
-        }
+        self.fetcher.remember(index, chunk).await
     }
 
     async fn fetch(&self, index: u64) -> io::Result<Chunk> {
-        if let Some(cache) = self.persistent.as_ref().filter(|c| c.enabled()) {
-            match cache.get(index).await {
-                Ok(Some(chunk)) => return Ok(chunk),
-                Ok(None) => {}
-                Err(error) => cache.bypass(error),
-            }
+        if let Some(chunk) = self.fetcher.cached(index).await {
+            return Ok(chunk);
         }
         let job = self.boot_reads.as_ref().and_then(|reads| reads.take(index));
         let chunk = if let Some(job) = job
@@ -199,7 +230,12 @@ impl S3Backend {
         {
             chunk
         } else {
-            Self::download(self.store.as_ref(), &self.key(index), &self.downloads).await?
+            Self::download(
+                self.fetcher.store.as_ref(),
+                &self.key(index),
+                &self.fetcher.downloads,
+            )
+            .await?
         };
         self.remember(index, &chunk).await;
         Ok(chunk)
@@ -234,8 +270,14 @@ impl S3Backend {
         let end = start + dst.len();
         // An independent read-only provider can coexist with an external writer.
         if !self.writable {
-            let _permit = self.downloads.acquire().await.expect("permanent semaphore");
+            let _permit = self
+                .fetcher
+                .downloads
+                .acquire()
+                .await
+                .expect("permanent semaphore");
             match self
+                .fetcher
                 .store
                 .get_range(&self.key(index), start as u64..end as u64)
                 .await
@@ -247,7 +289,9 @@ impl S3Backend {
             }
             return Ok(());
         }
-        let mut slot = self.cache[index as usize % CACHE_SLOTS].lock().await;
+        let mut slot = self.fetcher.cache[index as usize % CACHE_SLOTS]
+            .lock()
+            .await;
         if slot.as_ref().map(|(key, _)| *key) != Some(index) {
             *slot = Some((index, self.fetch(index).await?));
         }
@@ -263,7 +307,9 @@ impl S3Backend {
     }
 
     async fn write_patches(&self, index: u64, edits: &[(usize, &[u8])]) -> io::Result<()> {
-        let mut slot = self.cache[index as usize % CACHE_SLOTS].lock().await;
+        let mut slot = self.fetcher.cache[index as usize % CACHE_SLOTS]
+            .lock()
+            .await;
         // Invalidate before submitting a PUT, including on cancellation or ambiguous failure.
         let previous = slot.take().filter(|(key, _)| *key == index);
         let full = edits.iter().rposition(|(_, data)| data.len() == CHUNK);
@@ -292,12 +338,13 @@ impl S3Backend {
             job.abort();
         }
         let bytes = Bytes::from(data);
-        if let Some(cache) = self.persistent.as_ref().filter(|c| c.enabled())
+        if let Some(cache) = self.fetcher.persistent.as_ref().filter(|c| c.enabled())
             && let Err(error) = cache.forget(index).await
         {
             cache.bypass(error);
         }
         let result = self
+            .fetcher
             .store
             .put_opts(&self.key(index), bytes.clone().into(), mode.into())
             .await?;
@@ -307,6 +354,74 @@ impl S3Backend {
             *slot = Some((index, chunk));
         }
         Ok(())
+    }
+}
+
+impl Fetcher {
+    fn key(&self, index: u64) -> Path {
+        self.chunks.child(format!("{index:016x}"))
+    }
+
+    async fn remember(&self, index: u64, chunk: &Chunk) {
+        if let Some(cache) = self.persistent.as_ref().filter(|c| c.enabled())
+            && let Err(error) = cache.remember(&self.chunks, index, chunk).await
+        {
+            cache.bypass(error);
+        }
+    }
+
+    /// The chunk from the SSD cache, if it is there.
+    async fn cached(&self, index: u64) -> Option<Chunk> {
+        let cache = self.persistent.as_ref().filter(|c| c.enabled())?;
+        match cache.get(index).await {
+            Ok(found) => found,
+            Err(error) => {
+                cache.bypass(error);
+                None
+            }
+        }
+    }
+
+    /// Download `range` into the caches in the background. A demand read of
+    /// one of these chunks waits on its slot and finds it filled.
+    fn spawn_readahead(self: &Arc<Self>, range: Range<u64>) {
+        let fetcher = self.clone();
+        let task = tokio::spawn(async move {
+            let mut pending = FuturesUnordered::new();
+            for index in range {
+                let fetcher = &fetcher;
+                pending.push(async move {
+                    let mut slot = fetcher.cache[index as usize % CACHE_SLOTS].lock().await;
+                    if slot.as_ref().map(|(key, _)| *key) == Some(index) {
+                        return;
+                    }
+                    let chunk = match fetcher.cached(index).await {
+                        Some(chunk) => chunk,
+                        None => {
+                            let Ok(chunk) = S3Backend::download(
+                                fetcher.store.as_ref(),
+                                &fetcher.key(index),
+                                &fetcher.speculative,
+                            )
+                            .await
+                            else {
+                                return;
+                            };
+                            fetcher.remember(index, &chunk).await;
+                            chunk
+                        }
+                    };
+                    *slot = Some((index, chunk));
+                });
+                if pending.len() == READAHEAD_WINDOW {
+                    pending.next().await;
+                }
+            }
+            while pending.next().await.is_some() {}
+        });
+        let mut tasks = self.tasks.lock().unwrap();
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(task.abort_handle());
     }
 }
 
@@ -320,6 +435,17 @@ impl Backend for S3Backend {
 
     async fn read(&self, mut offset: u64, mut buf: Vec<u8>) -> io::Result<Vec<u8>> {
         self.check_range(offset, buf.len())?;
+        if self.writable
+            && !buf.is_empty()
+            && let Some(readahead) = &self.readahead
+            && let Some(range) = readahead.observe(
+                offset / CHUNK as u64,
+                (offset + buf.len() as u64 - 1) / CHUNK as u64,
+                self.size.div_ceil(CHUNK as u64),
+            )
+        {
+            self.fetcher.spawn_readahead(range);
+        }
         let mut remaining = buf.as_mut_slice();
         let mut pending = FuturesUnordered::new();
         while !remaining.is_empty() {
@@ -417,6 +543,53 @@ mod tests {
             .unwrap();
         assert!(disabled.boot_reads.is_none());
         assert_eq!(disabled.read(0, vec![0; 5]).await.unwrap(), [2; 5]);
+    }
+
+    #[tokio::test]
+    async fn sequential_reads_fetch_the_following_chunks_ahead() {
+        let store = Arc::new(InMemory::new());
+        let prefix = Path::from("ra");
+        let disk =
+            S3Backend::open_store(store.clone(), prefix.clone(), true, Some(64 * CHUNK as u64))
+                .await
+                .unwrap();
+        for i in 0..64u64 {
+            disk.write(i * CHUNK as u64, vec![i as u8 + 1; CHUNK])
+                .await
+                .unwrap();
+        }
+        drop(disk);
+        let disk = S3Backend::open_store(store, prefix, true, None)
+            .await
+            .unwrap();
+        // Two sequential reads: the window after them (chunks 2..) is fetched ahead.
+        disk.read(0, vec![0; CHUNK]).await.unwrap();
+        disk.read(CHUNK as u64, vec![0; CHUNK]).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let ahead = (2..10u64).filter(|i| {
+            disk.fetcher.cache[*i as usize % CACHE_SLOTS]
+                .try_lock()
+                .is_ok_and(|slot| slot.as_ref().map(|(k, _)| *k) == Some(*i))
+        });
+        assert_eq!(ahead.count(), 8, "chunks 2..10 should be cached ahead");
+        assert_eq!(
+            disk.read(5 * CHUNK as u64, vec![0; 8]).await.unwrap(),
+            [6; 8]
+        );
+        // A jump does not read ahead.
+        let quiet = S3Backend::open_store(
+            Arc::new(InMemory::new()),
+            Path::from("q"),
+            true,
+            Some(64 * CHUNK as u64),
+        )
+        .await
+        .unwrap()
+        .without_readahead();
+        quiet.read(0, vec![0; CHUNK]).await.unwrap();
+        quiet.read(CHUNK as u64, vec![0; CHUNK]).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(quiet.fetcher.cache[2].try_lock().unwrap().is_none());
     }
 
     #[tokio::test]

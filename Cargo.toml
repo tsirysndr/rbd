@@ -35,7 +35,7 @@ tempfile = "3"
 [features]
 default = []
 s3 = ["dep:object_store", "dep:getrandom", "dep:bytes", "dep:sqlx", "sqlx/sqlite", "dep:crc32fast"]
-postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/tls-rustls-ring-webpki", "dep:bytes"]
+postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/sqlite", "sqlx/tls-rustls-ring-webpki", "dep:bytes", "dep:crc32fast"]
 webtransport = ["dep:wtransport"]
 mount = ["dep:fuser", "dep:libc", "dep:tempfile"]
 

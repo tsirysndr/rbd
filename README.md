@@ -17,6 +17,10 @@ PostgreSQL database. Only requested bytes cross the network.
 - **Disk semantics**: a write is acknowledged when the backend has it; a flush is
   the durability barrier. Reads pipeline four deep; a write or flush waits for
   the reads before it. Many readers, one writer.
+- **Feels local**: sequential reads fetch ahead (up to 4 MiB on S3, 8 MiB on
+  PostgreSQL), and an SSD cache (`--s3-cache`, `--pg-cache-dir`) keeps clean
+  data across restarts, revalidated against the bucket or the volume's
+  generation before use.
 - **Transports**: plain TCP (`rbd://HOST:PORT`), NBD (`--nbd`, for QEMU,
   Firecracker and the Linux kernel), and WebTransport over QUIC with TLS and a
   bearer token (`rbd-wt`), whose bridge exposes a remote disk as a local TCP
@@ -68,6 +72,9 @@ rbd disk.img --listen 127.0.0.1:10809
 
 # a 20 GiB sparse volume in PostgreSQL, created on first use
 rbd 'postgres://user:pw@db/disks#dev' --write --create-size 20GiB
+
+# the same, with 4 GiB of its blocks kept on the local SSD across restarts
+rbd 'postgres://user:pw@db/disks#dev' --write --pg-cache-dir /var/cache/rbd/dev --pg-cache-dir-size 4GiB
 
 # an S3 or R2 volume with a local write-back journal
 rbd s3://bucket/volumes/dev --write --create --s3-journal /var/lib/rbd/dev
@@ -130,6 +137,18 @@ default settings, and "S3" is `examples/s3-benchmark.rs` against a single-node
 | PostgreSQL, write-through | 11k IOPS | 5.6k IOPS, 120 µs (durable) | 28k IOPS | 2.5 GiB/s | included |
 | S3 (Garage), write-through | 3.6k IOPS, 232 µs uncached; 1 µs cached | 2.0k IOPS, 483 µs (a conditional PUT each) | | | included |
 | S3 (Garage), journal | 4.6k IOPS, 196 µs uncached | 2.6k IOPS, 260 µs (a SQLite commit, WAL) | | | 32 writes then flush: 3.4 ms |
+
+Cold sequential reads, 4 KiB at a time as a guest reading a file does, from a
+freshly opened provider (same setup, December 22, 2026):
+
+| Backend | No readahead | Readahead | From the SSD cache |
+| --- | ---: | ---: | ---: |
+| PostgreSQL (8 MiB) | 75 MiB/s | 409 MiB/s | 1,046 MiB/s |
+| S3 on Garage (2 MiB) | 192 MiB/s | 661 MiB/s | 1,265 MiB/s |
+
+Against a remote database or bucket, the gap widens with the round trip:
+without readahead every 4 KiB block or 64 KiB chunk waits for one. Filling the
+SSD cache costs a local SQLite write per block or chunk on the first pass.
 
 Write-plus-flush rows are bound by the disk's own `fsync`. A PostgreSQL volume
 over a real network adds its round trip to uncached reads and to flushes, and

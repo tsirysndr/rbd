@@ -73,7 +73,7 @@ impl JournalBackend {
             CREATE TABLE IF NOT EXISTS pending (seq INTEGER PRIMARY KEY AUTOINCREMENT, chunk INTEGER NOT NULL, start INTEGER NOT NULL, data BLOB NOT NULL);
             CREATE INDEX IF NOT EXISTS by_chunk ON pending(chunk,seq);")
             .execute(&mut *init).await.map_err(io::Error::other)?;
-        let namespace = remote.chunks.as_ref();
+        let namespace = remote.fetcher.chunks.as_ref();
         sqlx::query("INSERT OR IGNORE INTO volume VALUES (1,?)")
             .bind(namespace)
             .execute(&mut *init)
@@ -311,7 +311,7 @@ mod tests {
                 .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let disk = JournalBackend::open(remote, dir.path()).await.unwrap();
-        let guard = disk.remote.cache[0].lock().await;
+        let guard = disk.remote.fetcher.cache[0].lock().await;
         disk.write(3, vec![1; 32]).await.unwrap();
         disk.write(4, vec![2; 2]).await.unwrap();
         assert_eq!(disk.read(3, vec![0; 4]).await.unwrap(), [1, 2, 2, 1]);

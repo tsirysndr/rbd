@@ -227,7 +227,7 @@ fn main() -> io::Result<()> {
     let authority = args
         .uri
         .strip_prefix("rbd://")
-        .or_else(|| uri.strip_prefix("ukdisk://"))
+        .or_else(|| args.uri.strip_prefix("ukdisk://"))
         .ok_or_else(|| io::Error::other("expected rbd://HOST:PORT"))?;
     let writable = !args.read_only;
     let token = if args.managed {

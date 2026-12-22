@@ -180,6 +180,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             2,
         )
         .await?;
+        // A guest reading a file: 4 KiB at a time, sequentially, cold caches.
+        let cold = |readahead: bool, disk_cache: Option<std::path::PathBuf>| PgOptions {
+            readahead,
+            disk_cache: disk_cache.map(|dir| (dir, 64 << 20)),
+            ..Default::default()
+        };
+        let cache_dir = dir.path().join("pg-cache");
+        for (label, options) in [
+            ("readahead off", cold(false, None)),
+            ("readahead on", cold(true, None)),
+            (
+                "readahead on, filling the SSD cache",
+                cold(true, Some(cache_dir.clone())),
+            ),
+            ("from the SSD cache", cold(true, Some(cache_dir.clone()))),
+        ] {
+            let disk = PgBackend::open_with(&uri, true, None, options).await?;
+            let begin = Instant::now();
+            for i in 0..(8 * MIB) / BLOCK {
+                disk.read((i * BLOCK) as u64, vec![0; BLOCK]).await?;
+            }
+            let elapsed = begin.elapsed();
+            println!(
+                "cold sequential 4 KiB reads over 8 MiB, {label}: {:.1} MiB/s, {:.0} IOPS",
+                8. / elapsed.as_secs_f64(),
+                (8 * MIB / BLOCK) as f64 / elapsed.as_secs_f64()
+            );
+            // Let the cache writer drain before the next open takes the directory.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            drop(disk);
+        }
         let reader = PgBackend::open(&uri, false, None).await?;
         for i in 0..SIZE / MIB {
             let data = reader.read((i * MIB) as u64, vec![0; MIB]).await?;

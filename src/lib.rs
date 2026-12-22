@@ -6,6 +6,8 @@ mod client;
 mod nbd;
 #[cfg(feature = "postgres")]
 mod pg;
+#[cfg(any(feature = "s3", feature = "postgres"))]
+mod readahead;
 #[cfg(feature = "s3")]
 mod s3;
 mod server;
@@ -52,3 +54,22 @@ fn check(status: u8) -> io::Result<()> {
 
 #[cfg(feature = "webtransport")]
 pub mod webtransport;
+
+/// Lock a cache directory's lock file. A provider shutting down in the same
+/// process may still hold it for a moment while its background tasks stop.
+#[cfg(any(feature = "s3", feature = "postgres"))]
+pub(crate) async fn lock_file(file: &std::fs::File) -> std::io::Result<()> {
+    for _ in 0..100 {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::WouldBlock,
+        "the cache directory is in use by another provider",
+    ))
+}
