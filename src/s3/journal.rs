@@ -21,8 +21,8 @@ use std::{
 };
 use tokio::sync::{RwLock, mpsc, watch};
 
-const RECORD_LIMIT: i64 = 4096;
-const BATCH: i64 = 64;
+const RECORD_LIMIT: i64 = 8192;
+const BATCH: i64 = 256;
 type Patch = (i64, i64, i64, Vec<u8>); // sequence, chunk, start, payload
 
 /// A single-writer S3 volume with a persistent local redo journal.
@@ -57,9 +57,12 @@ impl JournalBackend {
         let options = SqliteConnectOptions::new()
             .filename(dir.join("journal.sqlite"))
             .create_if_missing(true)
-            .pragma("fullfsync", "ON")
+            // A write is acknowledged once the journal has it; the flush is the
+            // durability barrier and waits for the uploads. WAL with NORMAL
+            // syncing survives a process crash, so each write skips the fsync
+            // that only a power loss before the next checkpoint would miss.
             .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Full);
+            .synchronous(SqliteSynchronous::Normal);
         let db = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(options)
@@ -162,7 +165,7 @@ async fn upload_batch(remote: &S3Backend, db: &SqlitePool) -> io::Result<bool> {
                 .collect();
             remote.write_patches(index, &slices).await
         })
-        .buffer_unordered(8);
+        .buffer_unordered(32);
     // Let every submitted PUT finish before retrying this batch.
     let mut first_error = None;
     while let Some(result) = uploads.next().await {

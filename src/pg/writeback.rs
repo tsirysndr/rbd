@@ -25,8 +25,8 @@ use tokio::{
 /// An epoch closes this long after its first write, unless a flush or the
 /// pending limit closes it earlier.
 const COMMIT_INTERVAL: Duration = Duration::from_secs(1);
-/// Rows per upsert statement (1 MiB of payload).
-const UPSERT_ROWS: usize = 256;
+/// Rows per upsert statement (2 MiB of payload).
+const UPSERT_ROWS: usize = 512;
 const DELETE_ROWS: usize = 4096;
 /// How long a flush or a blocked write waits for the database to come back.
 const ERROR_GRACE: Duration = Duration::from_secs(10);

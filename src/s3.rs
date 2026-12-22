@@ -20,10 +20,10 @@ use tokio::sync::{Mutex, Semaphore};
 const MAGIC: &[u8; 8] = b"UKS3VOL1";
 const CHUNK: usize = 64 * 1024;
 
-// Direct-mapped, per-volume cache: 16 MiB of clean payload at most.
+// Direct-mapped, per-volume cache: 64 MiB of clean payload at most.
 // Holding the slot lock across I/O also coalesces simultaneous cache misses.
-const CACHE_SLOTS: usize = 256;
-const FETCH_WINDOW: usize = 8;
+const CACHE_SLOTS: usize = 1024;
+const FETCH_WINDOW: usize = 16;
 const BOOT_CHUNKS: usize = 32;
 
 enum Chunk {

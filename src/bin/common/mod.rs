@@ -38,7 +38,7 @@ pub struct Export {
     #[cfg(feature = "postgres")]
     #[arg(long, value_parser = parse_size)]
     pg_cache_size: Option<u64>,
-    /// PostgreSQL connections for reads (default: 8). The writer uses one more.
+    /// PostgreSQL connections for reads (default: 16). The writer uses one more.
     #[cfg(feature = "postgres")]
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=256))]
     pg_connections: Option<u32>,

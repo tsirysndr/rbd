@@ -24,8 +24,8 @@ use std::{io, str::FromStr, sync::Arc};
 /// Part of the stored format: the row size. Changing it means a new format.
 pub const BLOCK: usize = 4096;
 const FORMAT: i32 = 1;
-/// Blocks per query: 128 KiB. A read of 1 MiB runs eight queries concurrently.
-const FETCH_BLOCKS: usize = 32;
+/// Blocks per query: 256 KiB. A read of 1 MiB runs four queries concurrently.
+const FETCH_BLOCKS: usize = 64;
 const FETCH_WINDOW: usize = 8;
 /// First key of the advisory locks: "UKDI". The second is 0 for the schema
 /// and the volume id for its write lease.
@@ -58,7 +58,7 @@ pub struct PgOptions {
 impl Default for PgOptions {
     fn default() -> Self {
         Self {
-            connections: 8,
+            connections: 16,
             cache_bytes: 128 << 20,
             write_through: false,
             pending_bytes: 64 << 20,

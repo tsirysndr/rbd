@@ -126,19 +126,19 @@ default settings, and "S3" is `examples/s3-benchmark.rs` against a single-node
 | raw file, no network | 629k IOPS, 1.6 µs | 310k IOPS, 3.2 µs | | 9.6 GiB/s (128 KiB) | 187/s |
 | native TCP | 38k IOPS, 18 µs | 46k IOPS, 20 µs | | 2.5 GiB/s (128 KiB) | 213/s |
 | NBD (qemu-img) | 26k IOPS | 30k IOPS | 140k IOPS | 6.1 GiB/s | 197/s |
-| PostgreSQL, write-back | 10k IOPS, 82 µs uncached; 1 µs cached | acknowledged from memory | 23k IOPS | 1.5 GiB/s | 64 writes then flush: 2.1 ms |
-| PostgreSQL, write-through | 10k IOPS | 5.3k IOPS, 127 µs (durable) | 35k IOPS | 2.2 GiB/s | included |
-| S3 (Garage), write-through | 3.5k IOPS, 258 µs uncached; 1 µs cached | 1.9k IOPS, 505 µs (a conditional PUT each) | | | included |
-| S3 (Garage), journal | 4.7k IOPS, 201 µs uncached | 136 IOPS, 6.2 ms (SQLite commit with F_FULLFSYNC) | | | 32 writes then flush: 13 ms |
+| PostgreSQL, write-back | 10k IOPS, 86 µs uncached; 1 µs cached | acknowledged from memory | 21k IOPS | 2.4 GiB/s | 64 writes then flush: 1.8 ms |
+| PostgreSQL, write-through | 11k IOPS | 5.6k IOPS, 120 µs (durable) | 28k IOPS | 2.5 GiB/s | included |
+| S3 (Garage), write-through | 3.6k IOPS, 232 µs uncached; 1 µs cached | 2.0k IOPS, 483 µs (a conditional PUT each) | | | included |
+| S3 (Garage), journal | 4.6k IOPS, 196 µs uncached | 2.6k IOPS, 260 µs (a SQLite commit, WAL) | | | 32 writes then flush: 3.4 ms |
 
 Write-plus-flush rows are bound by the disk's own `fsync`. A PostgreSQL volume
 over a real network adds its round trip to uncached reads and to flushes, and
 its throughput for fresh random data is the database's insert rate (about 40
 to 160 MiB/s on the machines tried); zero blocks cost nothing. The S3 journal
-pays a durable SQLite commit per write so that a slow bucket can be uploaded
-to in the background; on a loopback Garage that commit is the whole cost, and
-against real S3 or R2 (hundreds of milliseconds per PUT) it is what makes
-writes fast. To reproduce:
+acknowledges a write once its SQLite WAL has it and uploads chunks in the
+background, 32 at a time; against real S3 or R2 (hundreds of milliseconds per
+PUT) that is what makes writes fast, and a flush waits for the uploads. To
+reproduce:
 
 ```sh
 cargo run --release --example benchmark
