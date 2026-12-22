@@ -4,9 +4,9 @@
 #[path = "bin/common/mod.rs"]
 mod common;
 use clap::Parser;
-use rbd::serve;
-use std::{io, net::SocketAddr};
-use tokio::net::TcpListener;
+use rbd::{Backend, serve_nbd, serve_shared};
+use std::{io, net::SocketAddr, sync::Arc};
+use tokio::{net::TcpListener, sync::Semaphore};
 
 #[derive(Parser)]
 struct Args {
@@ -14,9 +14,36 @@ struct Args {
     export: common::Export,
     #[arg(long, default_value = "127.0.0.1:10809")]
     listen: SocketAddr,
+    /// Also serve the export over NBD here, for QEMU, nbd-client and the Linux kernel.
+    #[arg(long, value_name = "ADDR")]
+    nbd: Option<SocketAddr>,
     /// Serve one connection that first sends the 64-hex RBD_ATTACHMENT_TOKEN, then exit.
     #[arg(long)]
     attachment: bool,
+}
+
+/// Serve one backend on the native listener and, when asked, over NBD too,
+/// with one write lease between them.
+async fn run(
+    listener: TcpListener,
+    nbd: Option<SocketAddr>,
+    backend: impl Backend,
+) -> io::Result<()> {
+    eprintln!("Serving rbd://{}", listener.local_addr()?);
+    let backend = Arc::new(backend);
+    let writer = Arc::new(Semaphore::new(1));
+    match nbd {
+        Some(addr) => {
+            let nbd = TcpListener::bind(addr).await?;
+            eprintln!("Serving nbd://{}", nbd.local_addr()?);
+            tokio::try_join!(
+                serve_shared(listener, backend.clone(), writer.clone()),
+                serve_nbd(nbd, backend, writer)
+            )
+            .map(|_| ())
+        }
+        None => serve_shared(listener, backend, writer).await,
+    }
 }
 
 #[tokio::main]
@@ -50,19 +77,16 @@ async fn main() -> io::Result<()> {
     }
     #[cfg(feature = "postgres")]
     if let Some(disk) = args.export.postgres().await? {
-        eprintln!("Serving rbd://{}", listener.local_addr()?);
-        return serve(listener, disk).await;
+        return run(listener, args.nbd, disk).await;
     }
     #[cfg(feature = "s3")]
     if let Some(disk) = args.export.s3().await? {
-        eprintln!("Serving rbd://{}", listener.local_addr()?);
         if let Some(dir) = &args.export.s3_journal {
             let buffered = rbd::JournalBackend::open(disk, dir).await?;
-            return serve(listener, buffered).await;
+            return run(listener, args.nbd, buffered).await;
         }
-        return serve(listener, disk).await;
+        return run(listener, args.nbd, disk).await;
     }
     let disk = args.export.file()?;
-    eprintln!("Serving rbd://{}", listener.local_addr()?);
-    serve(listener, disk).await
+    run(listener, args.nbd, disk).await
 }

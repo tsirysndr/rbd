@@ -46,9 +46,17 @@ pub(crate) async fn accept_client(listener: &TcpListener) -> TcpStream {
 
 /// Serve one backend with ordered replies and a bounded window of concurrent reads.
 pub async fn serve(listener: TcpListener, backend: impl Backend) -> io::Result<()> {
-    let backend = Arc::new(backend);
+    serve_shared(listener, Arc::new(backend), Arc::new(Semaphore::new(1))).await
+}
+
+/// `serve` for a backend and write lease that another listener shares,
+/// such as the NBD one (`serve_nbd`).
+pub async fn serve_shared(
+    listener: TcpListener,
+    backend: Arc<impl Backend>,
+    writer: Arc<Semaphore>,
+) -> io::Result<()> {
     let connections = Arc::new(Semaphore::new(64));
-    let writer = Arc::new(Semaphore::new(1));
     loop {
         let slot = connections.clone().acquire_owned().await.unwrap();
         let stream = accept_client(&listener).await;

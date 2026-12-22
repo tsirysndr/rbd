@@ -3,6 +3,7 @@
 
 mod backend;
 mod client;
+mod nbd;
 #[cfg(feature = "postgres")]
 mod pg;
 #[cfg(feature = "s3")]
@@ -10,11 +11,12 @@ mod s3;
 mod server;
 pub use backend::{Backend, FileBackend};
 pub use client::Client;
+pub use nbd::serve_nbd;
 #[cfg(feature = "postgres")]
 pub use pg::{PgBackend, PgOptions};
 #[cfg(feature = "s3")]
 pub use s3::{JournalBackend, S3Backend};
-pub use server::{serve, serve_attachment};
+pub use server::{serve, serve_attachment, serve_shared};
 
 use std::io;
 

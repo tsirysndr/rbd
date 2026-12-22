@@ -17,9 +17,10 @@ PostgreSQL database. Only requested bytes cross the network.
 - **Disk semantics**: a write is acknowledged when the backend has it; a flush is
   the durability barrier. Reads pipeline four deep; a write or flush waits for
   the reads before it. Many readers, one writer.
-- **Transports**: plain TCP (`rbd://HOST:PORT`) and WebTransport over QUIC with
-  TLS and a bearer token (`rbd-wt`), whose bridge exposes a remote disk as a
-  local TCP socket.
+- **Transports**: plain TCP (`rbd://HOST:PORT`), NBD (`--nbd`, for QEMU,
+  Firecracker and the Linux kernel), and WebTransport over QUIC with TLS and a
+  bearer token (`rbd-wt`), whose bridge exposes a remote disk as a local TCP
+  socket.
 - **Tools**: `--import` loads an existing image into a new volume; `rbd-mount`
   exposes an export as a file through FUSE; one `Backend` trait to add your own.
 
@@ -77,10 +78,17 @@ rbd 'postgres://user:pw@db/disks#alpine' --write --import alpine.img
 # QUIC: serve on the storage host, bridge to a local socket on the client host
 rbd-wt serve 0.0.0.0:4433 disk.img cert.pem key.pem --write
 rbd-wt bridge 127.0.0.1:10810 https://storage.example.org:4433/disk
+
+# the same export over NBD as well, for QEMU, Firecracker and the Linux kernel
+rbd disk.img --write --listen 127.0.0.1:10809 --nbd 127.0.0.1:10811
+qemu-system-x86_64 -drive file=nbd://127.0.0.1:10811,format=raw,if=virtio …
+sudo nbd-client 127.0.0.1 10811 /dev/nbd0      # then a Firecracker drive at /dev/nbd0
 ```
 
 Attach `rbd://127.0.0.1:10809` to a guest, or mount it as a file with
-`rbd-mount rbd://127.0.0.1:10809`. `RBD_VOLUME` can carry the export instead of
+`rbd-mount rbd://127.0.0.1:10809`. The NBD listener serves one export under
+any name, with flush, FUA, trim and write-zeroes; many readers, one writer,
+shared with the native listener. `RBD_VOLUME` can carry the export instead of
 the command line, so a database password stays out of `ps`; `RBD_TOKEN` is the
 shared secret of `rbd-wt`. `rbd --help` lists every option.
 
