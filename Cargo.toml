@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Tsiry Sandratraina
 [package]
 name = "rbd"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "MIT"
 description = "Remote block disks over a tiny TCP protocol: raw images, S3 or R2 volumes and PostgreSQL volumes"

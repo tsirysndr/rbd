@@ -21,7 +21,7 @@
         commonArgs = {
           inherit src;
           pname = "rbd";
-          version = "0.1.1";
+          version = "0.1.2";
           strictDeps = true;
           # Every storage backend and the QUIC bridge; the FUSE helper needs
           # libfuse and stays out of the package.
