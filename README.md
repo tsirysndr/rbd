@@ -110,6 +110,34 @@ length(4)` with ops read 1, write 2 and flush 3; a reply is a status byte plus
 the data. Backends implement one trait (`src/backend.rs`): size, writability
 and async read, write and flush.
 
+## Benchmarks
+
+Measured December 22, 2026 on an Apple M4 (macOS 15.6), client and server on
+the same machine over loopback, one run each. "Native" is the Rust client of
+`examples/benchmark.rs` against a 16 MiB raw image with a warm page cache;
+"NBD" is `qemu-img bench` against a 256 MiB raw image through `--nbd`;
+"PostgreSQL" is `examples/pg-benchmark.rs` against a local PostgreSQL 18 with
+default settings, backend calls without any transport.
+
+| Path | 4 KiB read, depth 1 | 4 KiB write, depth 1 | 4 KiB read, depth 8 | 1 MiB read | 4 KiB write + flush |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| raw file, no network | 629k IOPS, 1.6 µs | 310k IOPS, 3.2 µs | | 9.6 GiB/s (128 KiB) | 187/s |
+| native TCP | 38k IOPS, 18 µs | 46k IOPS, 20 µs | | 2.5 GiB/s (128 KiB) | 213/s |
+| NBD (qemu-img) | 26k IOPS | 30k IOPS | 140k IOPS | 6.1 GiB/s | 197/s |
+| PostgreSQL, write-back | 10k IOPS, 82 µs uncached; 1 µs cached | acknowledged from memory | 23k IOPS | 1.5 GiB/s | 64 writes then flush: 2.1 ms |
+| PostgreSQL, write-through | 10k IOPS | 5.3k IOPS, 127 µs (durable) | 35k IOPS | 2.2 GiB/s | included |
+
+Write-plus-flush rows are bound by the disk's own `fsync`. A PostgreSQL volume
+over a real network adds its round trip to uncached reads and to flushes, and
+its throughput for fresh random data is the database's insert rate (about 40
+to 160 MiB/s on the machines tried); zero blocks cost nothing. To reproduce:
+
+```sh
+cargo run --release --example benchmark
+cargo run --release --features postgres --example pg-benchmark -- postgres://user:pw@localhost/db
+rbd disk.img --write --nbd 127.0.0.1:10811 & qemu-img bench -f raw -t none -c 20000 -s 4k -S 4k -d 8 nbd://127.0.0.1:10811
+```
+
 ## Develop
 
 ```sh
